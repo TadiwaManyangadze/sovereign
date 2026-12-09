@@ -1,4 +1,4 @@
-"""Regex-based PII redaction for Zimbabwean data formats (v0.1).
+"""Regex-based PII redaction for Zimbabwean data formats (v0.2).
 
 Layer 1 of the redaction pipeline. Known limits: regex cannot detect
 names or free-text addresses. NER comes in a later layer.
@@ -25,6 +25,8 @@ class Finding:
     kind: str
     start: int
     end: int
+    placeholder: str = ""
+    original: str = ""  # raw value: keep in memory only, never log or return it
 
 
 def redact(text: str) -> tuple[str, list[Finding]]:
@@ -45,8 +47,20 @@ def redact(text: str) -> tuple[str, list[Finding]]:
     out, last = [], 0
     for f in findings:
         counters[f.kind] = counters.get(f.kind, 0) + 1
+        f.placeholder = f"[{f.kind}_{counters[f.kind]}]"
+        f.original = text[f.start:f.end]
         out.append(text[last:f.start])
-        out.append(f"[{f.kind}_{counters[f.kind]}]")
+        out.append(f.placeholder)
         last = f.end
     out.append(text[last:])
     return "".join(out), findings
+
+
+def rehydrate(text: str, findings: list[Finding]) -> str:
+    """Put the original values back into the model's answer.
+
+    Lives only for the duration of one request: the mapping is never stored.
+    """
+    for f in findings:
+        text = text.replace(f.placeholder, f.original)
+    return text

@@ -38,3 +38,10 @@ def test_multiple_numbered():
 def test_year_not_flagged():
     out, f = redact("Born in 1998, moved in 2015.")
     assert f == []
+
+
+
+def test_rehydrate_roundtrip():
+    from gateway.redactor import rehydrate
+    out, f = redact("Call 0771234567 or mail a@b.co.zw")
+    assert rehydrate(out, f) == "Call 0771234567 or mail a@b.co.zw"
