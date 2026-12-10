@@ -1,0 +1,7 @@
+{
+  "first": ["Tendai", "Rudo", "Farai", "Tapiwa", "Chipo", "Tatenda", "Nyasha", "Kudakwashe",
+            "Rutendo", "Tafadzwa", "Memory", "Blessing", "Privilege", "Simbarashe", "Ruvimbo", "Tinashe"],
+  "last": ["Moyo", "Ndlovu", "Sibanda", "Mutasa", "Chikwanha", "Mhlanga", "Ncube", "Dube",
+           "Nyathi", "Mpofu"],
+  "ambiguous": ["Memory", "Blessing", "Privilege"]
+}
