@@ -45,3 +45,29 @@ def test_rehydrate_roundtrip():
     from gateway.redactor import rehydrate
     out, f = redact("Call 0771234567 or mail a@b.co.zw")
     assert rehydrate(out, f) == "Call 0771234567 or mail a@b.co.zw"
+
+
+
+def test_address_forms():
+    out, f = redact("Lives at House No. 4521, Budiriro 5 and works at Stand 102, Borrowdale.")
+    assert [x.kind for x in f].count("ADDRESS") == 2
+    assert "Budiriro" not in out and "Borrowdale" not in out
+
+
+def test_street_address():
+    out, f = redact("Send it to 23 Fife Street, Hillside please")
+    assert f[0].kind == "ADDRESS" and "Fife" not in out
+
+
+def test_phone_any_digit_grouping():
+    for p in ["0782 345 678", "077 1234 567", "+263 78 2345 678"]:
+        out, f = redact(f"call {p} now")
+        assert p not in out, p
+
+
+def test_person_is_redacted_and_restored():
+    from gateway.redactor import rehydrate
+    text = "Write to Tendai Moyo about the stand"
+    out, f = redact(text)
+    assert "Tendai" not in out and "[PERSON_1]" in out
+    assert rehydrate(out, f) == text    
