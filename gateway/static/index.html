@@ -5,55 +5,202 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sovereign</title>
 <style>
-  body { font-family: system-ui, sans-serif; max-width: 760px; margin: 2rem auto; padding: 0 1rem; color: #1a1a1a; }
-  h1 { margin-bottom: 0; }
-  .tag { color: #555; margin-top: 0.25rem; }
-  textarea { width: 100%; height: 110px; padding: 0.6rem; font: inherit; box-sizing: border-box; }
-  button { margin: 0.6rem 0; padding: 0.6rem 1.2rem; font: inherit; cursor: pointer; }
-  .panel { border: 1px solid #ccc; border-radius: 8px; padding: 0.8rem; margin: 0.8rem 0; white-space: pre-wrap; }
-  .panel h3 { margin: 0 0 0.4rem; font-size: 0.85rem; text-transform: uppercase; color: #555; }
-  .safe { border-color: #2e7d32; background: #f1f8f2; }
-  .stats { font-size: 0.9rem; color: #333; }
-  .err { color: #b00020; }
+  :root {
+    --bg: #f6f7f9; --surface: #ffffff; --border: #dfe3e8; --text: #1b1f24;
+    --muted: #5f6b7a; --accent: #1f6feb; --ok: #1a7f37; --warn: #9a6700; --bad: #cf222e;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --id: #fde2e2; --id-t: #8a1c1c; --ph: #dbeafe; --ph-t: #1e429f; --em: #fef3c7; --em-t: #7a4b00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117; --surface: #161b22; --border: #30363d; --text: #e6edf3;
+      --muted: #8b949e; --accent: #58a6ff; --ok: #3fb950; --warn: #d29922; --bad: #f85149;
+      --id: #4c1d1d; --id-t: #ffb4b4; --ph: #12294d; --ph-t: #a5c8ff; --em: #4a3500; --em-t: #ffd479;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; justify-content: space-between;
+           padding: 14px 24px; border-bottom: 1px solid var(--border); background: var(--surface); }
+  .brand { font-weight: 650; font-size: 18px; letter-spacing: .2px; }
+  .brand small { color: var(--muted); font-weight: 400; margin-left: 10px; font-size: 13px; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; padding: 4px 12px;
+          border: 1px solid var(--border); border-radius: 999px; font-size: 13px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .pill.ok .dot { background: var(--ok); } .pill.warn .dot { background: var(--warn); }
+  .pill.bad .dot { background: var(--bad); }
+  main { display: grid; grid-template-columns: minmax(300px, 420px) 1fr; gap: 20px;
+         max-width: 1200px; margin: 20px auto; padding: 0 24px; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  .card h2 { margin: 0 0 10px; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  textarea { width: 100%; min-height: 170px; resize: vertical; padding: 10px; font: inherit;
+             color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
+  textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid var(--border);
+           background: var(--surface); color: var(--text); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button:disabled { opacity: .55; cursor: wait; }
+  .hint { color: var(--muted); font-size: 12px; }
+  .samples { margin-top: 14px; display: grid; gap: 6px; }
+  .samples button { text-align: left; font-size: 13px; color: var(--muted); }
+  .stage { margin-bottom: 14px; }
+  .stage:last-child { margin-bottom: 0; }
+  .body { padding: 10px 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+          white-space: pre-wrap; word-break: break-word; min-height: 44px; }
+  .body.empty { color: var(--muted); font-style: italic; }
+  mark { padding: 1px 4px; border-radius: 4px; background: var(--id); color: var(--id-t); }
+  mark.EMAIL { background: var(--em); color: var(--em-t); }
+  .tag { padding: 1px 5px; border-radius: 4px; background: var(--ph); color: var(--ph-t); font-family: var(--mono); font-size: 13px; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .chip { font-size: 12px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+  .error { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--bad); border-radius: 8px;
+           color: var(--bad); font-size: 14px; display: none; }
 </style>
 </head>
 <body>
-<h1>Sovereign</h1>
-<p class="tag">Personal data is removed before the prompt reaches the model.</p>
+<header>
+  <div class="brand">Sovereign<small>PII-safe LLM gateway</small></div>
+  <div id="pill" class="pill"><span class="dot"></span><span id="pilltext">checking…</span></div>
+</header>
 
-<textarea id="prompt">Write a short letter to Tendai Moyo, ID 63-123456 A 42, phone 0771234567, about his stand application.</textarea>
-<br><button id="go">Send</button> <span id="status"></span>
+<main>
+  <section class="card">
+    <h2>Prompt</h2>
+    <textarea id="prompt" spellcheck="false"></textarea>
+    <div class="row">
+      <button id="go" class="primary">Send</button>
+      <button id="clear">Clear</button>
+      <span class="hint">Ctrl + Enter to send</span>
+    </div>
+    <div id="error" class="error"></div>
+    <div class="samples" id="samples"></div>
+  </section>
 
-<div class="panel"><h3>What you typed</h3><div id="orig"></div></div>
-<div class="panel safe"><h3>What the model actually saw</h3><div id="sent"></div></div>
-<div class="panel"><h3>Answer (values restored)</h3><div id="answer"></div></div>
-<p class="stats" id="stats"></p>
+  <section class="card">
+    <h2>Inspector</h2>
+    <div class="stage">
+      <div class="hint">1. Detected in your input</div>
+      <div id="orig" class="body empty">Nothing sent yet.</div>
+    </div>
+    <div class="stage">
+      <div class="hint">2. What the model received</div>
+      <div id="sent" class="body empty">Nothing sent yet.</div>
+    </div>
+    <div class="stage">
+      <div class="hint">3. Response, with values restored</div>
+      <div id="answer" class="body empty">Nothing sent yet.</div>
+    </div>
+    <div id="chips" class="chips"></div>
+  </section>
+</main>
 
 <script>
 const $ = (id) => document.getElementById(id);
-$("go").onclick = async () => {
-  const prompt = $("prompt").value;
-  $("status").textContent = "Thinking...";
-  $("status").className = "";
+const SAMPLES = [
+  "Write a short letter to Tendai Moyo, ID 63-123456 A 42, phone 0771234567, about his stand application.",
+  "Summarise: patient reachable on +263 71 234 5678 or rudo.ncube@clinic.co.zw, ID 08-2345678 K 12.",
+  "What documents are needed to register a vehicle in Zimbabwe?"
+];
+$("prompt").value = SAMPLES[0];
+SAMPLES.forEach((s) => {
+  const b = document.createElement("button");
+  b.textContent = s.length > 70 ? s.slice(0, 70) + "…" : s;
+  b.onclick = () => { $("prompt").value = s; };
+  $("samples").appendChild(b);
+});
+
+function setBody(el, nodes) {
+  el.classList.remove("empty");
+  el.replaceChildren(...nodes);
+}
+function text(t) { return document.createTextNode(t); }
+
+// Highlight detected spans in the original text (offsets are code points).
+function renderOriginal(prompt, entities) {
+  const chars = Array.from(prompt), nodes = []; let pos = 0;
+  for (const e of entities) {
+    if (e.start > pos) nodes.push(text(chars.slice(pos, e.start).join("")));
+    const m = document.createElement("mark");
+    m.className = e.kind;
+    m.title = e.kind;
+    m.textContent = chars.slice(e.start, e.end).join("");
+    nodes.push(m); pos = e.end;
+  }
+  nodes.push(text(chars.slice(pos).join("")));
+  return nodes;
+}
+
+// Style [KIND_n] placeholders. Uses DOM nodes, never innerHTML (model output is untrusted).
+function renderPlaceholders(s) {
+  const nodes = []; const re = /\[[A-Z_]+_\d+\]/g; let last = 0, m;
+  while ((m = re.exec(s))) {
+    if (m.index > last) nodes.push(text(s.slice(last, m.index)));
+    const t = document.createElement("span");
+    t.className = "tag"; t.textContent = m[0]; nodes.push(t);
+    last = re.lastIndex;
+  }
+  nodes.push(text(s.slice(last)));
+  return nodes;
+}
+
+function showError(msg) {
+  const e = $("error");
+  e.style.display = "block";
+  e.textContent = msg;
+}
+
+async function refreshHealth() {
+  const pill = $("pill");
+  try {
+    const h = await (await fetch("/health")).json();
+    const map = {
+      ok: ["ok", h.backend === "echo" ? "echo backend (no model)" : `${h.model} · online`],
+      model_missing: ["warn", `model '${h.model}' not pulled`],
+      offline: ["bad", "Ollama offline"]
+    };
+    const [cls, label] = map[h.status] || ["bad", h.status];
+    pill.className = "pill " + cls; $("pilltext").textContent = label;
+  } catch {
+    pill.className = "pill bad"; $("pilltext").textContent = "gateway unreachable";
+  }
+}
+
+async function send() {
+  const prompt = $("prompt").value.trim();
+  if (!prompt) return;
+  $("go").disabled = true; $("go").textContent = "Sending…";
+  $("error").style.display = "none";
   try {
     const r = await fetch("/v1/chat", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
+      method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({prompt})
     });
-    if (!r.ok) throw new Error((await r.json()).detail || r.status);
     const d = await r.json();
-    $("orig").textContent = prompt;
-    $("sent").textContent = d.sent_to_model;
-    $("answer").textContent = d.answer;
-    const parts = Object.entries(d.redactions).map(([k, v]) => v + " x " + k);
-    $("stats").textContent = parts.length ? "Removed: " + parts.join(", ") : "No personal data detected.";
-    $("status").textContent = "";
+    if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+    setBody($("orig"), renderOriginal(prompt, d.entities));
+    setBody($("sent"), renderPlaceholders(d.sent_to_model));
+    setBody($("answer"), [text(d.answer)]);
+    const chips = $("chips"); chips.replaceChildren();
+    const add = (t) => { const c = document.createElement("span"); c.className = "chip"; c.textContent = t; chips.appendChild(c); };
+    const kinds = Object.entries(d.redactions);
+    if (!kinds.length) add("no PII detected");
+    kinds.forEach(([k, v]) => add(`${v} × ${k}`));
+    add(`${d.latency_ms} ms`);
   } catch (e) {
-    $("status").textContent = "Error: " + e.message;
-    $("status").className = "err";
+    showError(e.message);
+  } finally {
+    $("go").disabled = false; $("go").textContent = "Send";
+    refreshHealth();
   }
-};
+}
+
+$("go").onclick = send;
+$("clear").onclick = () => { $("prompt").value = ""; $("prompt").focus(); };
+$("prompt").addEventListener("keydown", (e) => { if (e.ctrlKey && e.key === "Enter") send(); });
+refreshHealth();
 </script>
 </body>
 </html>
