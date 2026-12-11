@@ -8,14 +8,17 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from gateway.audit import AuditLog, verify as verify_audit
 from gateway.redactor import redact, rehydrate
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 MODEL = os.getenv("MODEL", "qwen2.5:1.5b")
 BACKEND = os.getenv("BACKEND", "ollama")  # "ollama" | "echo" (no model needed)
 STATIC = Path(__file__).parent / "static"
+_key = os.getenv("AUDIT_KEY")
+audit = AuditLog(os.getenv("AUDIT_LOG", "audit/audit.jsonl"), _key.encode() if _key else None)
 
-app = FastAPI(title="Sovereign", version="0.3.0")
+app = FastAPI(title="Sovereign", version="0.4.0")
 
 
 class Entity(BaseModel):
@@ -38,6 +41,15 @@ class ChatResponse(BaseModel):
     backend: str
 
 
+def _ollama_error(resp: httpx.Response) -> str:
+    """Ollama's own error message (it only ever saw redacted text), shortened."""
+    try:
+        msg = resp.json().get("error", "")
+    except ValueError:
+        msg = resp.text
+    return (msg or "no details")[:200]
+
+
 async def generate(prompt: str) -> str:
     if BACKEND == "echo":
         return f"[echo backend] You asked: {prompt}"
@@ -56,12 +68,18 @@ async def generate(prompt: str) -> str:
     except httpx.HTTPStatusError as e:
         if e.response.status_code == 404:
             raise HTTPException(503, f"Model '{MODEL}' not found. Run: ollama pull {MODEL}")
-        raise HTTPException(502, f"Ollama returned HTTP {e.response.status_code}")
+        raise HTTPException(
+            502, f"Ollama returned HTTP {e.response.status_code}: {_ollama_error(e.response)}")
 
 
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
+
+
+@app.get("/audit/verify")
+def audit_verify():
+    return verify_audit(audit.path, audit.key)
 
 
 @app.get("/health")
@@ -88,8 +106,15 @@ async def chat(req: ChatRequest):
         counts[f.kind] = counts.get(f.kind, 0) + 1
 
     t0 = time.perf_counter()
-    raw = await generate(clean)
+    meta = dict(backend=BACKEND, model="echo" if BACKEND == "echo" else MODEL,
+                prompt_chars=len(req.prompt), redactions=counts)
+    try:
+        raw = await generate(clean)
+    except HTTPException as e:
+        audit.append("chat", status=f"error_{e.status_code}", **meta)
+        raise
     latency = int((time.perf_counter() - t0) * 1000)
+    audit.append("chat", status="ok", latency_ms=latency, **meta)  # fail closed: no log, no answer
 
     return ChatResponse(
         answer=rehydrate(raw, findings),
