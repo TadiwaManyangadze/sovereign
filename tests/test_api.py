@@ -69,3 +69,17 @@ def test_missing_model_gives_pull_hint(monkeypatch):
     fake_ollama(monkeypatch, "", {}, status=404)
     r = client.post("/v1/chat", json={"prompt": "hi"})
     assert r.status_code == 503 and "ollama pull" in r.json()["detail"]
+
+def test_ollama_500_surfaces_its_error_message(monkeypatch):
+    class FakeClient:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): pass
+        async def post(self, url, json):
+            req = httpx.Request("POST", url)
+            return httpx.Response(500, json={"error": "model requires more system memory"}, request=req)
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+    r = client.post("/v1/chat", json={"prompt": "hi"})
+    assert r.status_code == 502
+    assert "more system memory" in r.json()["detail"]
