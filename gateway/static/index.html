@@ -188,6 +188,7 @@ async function send() {
     const kinds = Object.entries(d.redactions);
     if (!kinds.length) add("no PII detected");
     kinds.forEach(([k, v]) => add(`${v} × ${k}`));
+        if (d.unused_placeholders && d.unused_placeholders.length) add("not used by model: " + d.unused_placeholders.join(", "));
     add(`${d.latency_ms} ms`);
   } catch (e) {
     showError(e.message);
