@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from gateway.audit import AuditLog, verify as verify_audit
 from gateway.prompts import SYSTEM_PROMPT
 from gateway.redactor import redact, rehydrate
+from gateway.surrogates import apply_surrogates, restorable, restore
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 MODEL = os.getenv("MODEL", "qwen2.5:1.5b")
@@ -18,6 +19,9 @@ BACKEND = os.getenv("BACKEND", "ollama")  # "ollama" | "echo" (no model needed)
 # Limits that keep a small model from exhausting RAM or running on forever.
 NUM_CTX = int(os.getenv("NUM_CTX", "1024"))
 NUM_PREDICT = int(os.getenv("NUM_PREDICT", "256"))
+# How personal data is hidden from the model: "placeholder" ([PERSON_1]) or "surrogate"
+# (a realistic stand-in, swapped back afterwards). Compare them with evals/bench_model.py.
+MASKING = os.getenv("MASKING", "placeholder")
 # Off by default: measured to make qwen2.5:0.5b worse (see README, evals/results).
 USE_SYSTEM_PROMPT = os.getenv("USE_SYSTEM_PROMPT", "0") == "1"
 STATIC = Path(__file__).parent / "static"
@@ -109,24 +113,32 @@ async def health():
 @app.post("/v1/chat", response_model=ChatResponse)
 async def chat(req: ChatRequest):
     clean, findings = redact(req.prompt)
+    maps = []
+    if MASKING == "surrogate":
+        clean, maps = apply_surrogates(req.prompt, findings)
     counts: dict[str, int] = {}
     for f in findings:
         counts[f.kind] = counts.get(f.kind, 0) + 1
 
     t0 = time.perf_counter()
     meta = dict(backend=BACKEND, model="echo" if BACKEND == "echo" else MODEL,
-                prompt_chars=len(req.prompt), redactions=counts)
+                masking=MASKING, prompt_chars=len(req.prompt), redactions=counts)
     try:
         raw = await generate(clean)
     except HTTPException as e:
         audit.append("chat", status=f"error_{e.status_code}", **meta)
         raise
     latency = int((time.perf_counter() - t0) * 1000)
-    unused = [f.placeholder for f in findings if f.placeholder not in raw]
+    if MASKING == "surrogate":
+        answer = restore(raw, maps)
+        unused = [m.label for m in maps if not restorable(m, raw)]
+    else:
+        answer = rehydrate(raw, findings)
+        unused = [f.placeholder for f in findings if f.placeholder not in raw]
     audit.append("chat", status="ok", latency_ms=latency, unused=len(unused), **meta)  # fail closed
 
     return ChatResponse(
-        answer=rehydrate(raw, findings),
+        answer=answer,
         sent_to_model=clean,
         redactions=counts,
         entities=[Entity(kind=f.kind, start=f.start, end=f.end,
