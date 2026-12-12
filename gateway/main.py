@@ -9,11 +9,15 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from gateway.audit import AuditLog, verify as verify_audit
+from gateway.prompts import SYSTEM_PROMPT
 from gateway.redactor import redact, rehydrate
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
 MODEL = os.getenv("MODEL", "qwen2.5:1.5b")
 BACKEND = os.getenv("BACKEND", "ollama")  # "ollama" | "echo" (no model needed)
+# Limits that keep a small model from exhausting RAM or running on forever.
+NUM_CTX = int(os.getenv("NUM_CTX", "1024"))
+NUM_PREDICT = int(os.getenv("NUM_PREDICT", "256"))
 STATIC = Path(__file__).parent / "static"
 _key = os.getenv("AUDIT_KEY")
 audit = AuditLog(os.getenv("AUDIT_LOG", "audit/audit.jsonl"), _key.encode() if _key else None)
@@ -57,7 +61,8 @@ async def generate(prompt: str) -> str:
         async with httpx.AsyncClient(timeout=120) as client:
             r = await client.post(
                 f"{OLLAMA_URL}/api/generate",
-                json={"model": MODEL, "prompt": prompt, "stream": False},
+                json={"model": MODEL, "prompt": prompt, "system": SYSTEM_PROMPT, "stream": False,
+                      "options": {"num_ctx": NUM_CTX, "num_predict": NUM_PREDICT}},
             )
             r.raise_for_status()
             return r.json().get("response", "")
