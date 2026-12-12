@@ -5,9 +5,10 @@ how often does it hand them back unchanged, so that restoration works? Also reco
 latency. Needs a running Ollama, so it is NOT part of the test suite or CI.
 
 Results depend on hardware and model. Settings are fixed (temperature 0, seed 42,
-max 120 new tokens) so a rerun on the same machine is comparable. The token cap can
-cut long answers short, which slightly understates survival for placeholders that
-would have appeared late. Small sample sizes make p95 rough.
+max 120 new tokens) so a rerun on the same machine is comparable, though outputs are
+not perfectly repeatable. The token cap can cut long answers short, which slightly
+understates survival for placeholders that would have appeared late. Small sample
+sizes make p95 rough. A "degenerate" answer is one under 5 tokens.
 """
 import argparse
 import platform
@@ -23,19 +24,25 @@ from gateway.prompts import SYSTEM_PROMPT
 from gateway.redactor import redact
 
 
-def call(url, model, prompt, timeout, num_predict, system=None, num_ctx=1024):
+def call_raw(url, model, prompt, timeout, num_predict, system=None, num_ctx=1024):
+    """Full Ollama JSON reply (includes done_reason and eval_count for diagnosis)."""
     body = {"model": model, "prompt": prompt, "stream": False,
             "options": {"temperature": 0, "seed": 42, "num_predict": num_predict, "num_ctx": num_ctx}}
     if system:
         body["system"] = system
     r = httpx.post(f"{url}/api/generate", timeout=timeout, json=body)
     r.raise_for_status()
-    return r.json().get("response", "")
+    return r.json()
+
+
+def call(url, model, prompt, timeout, num_predict, system=None, num_ctx=1024):
+    return call_raw(url, model, prompt, timeout, num_predict, system, num_ctx).get("response", "")
 
 
 def run(url, model, rows, timeout, num_predict, system=None, num_ctx=1024):
     lat, errors, skipped = [], 0, 0
     total = survived = altered = prompts_ok = prompts_n = 0
+    degenerate = total_ok = survived_ok = prompts_okans = 0   # "ok" = answers of 5+ tokens
     for i, row in enumerate(rows, 1):
         clean, findings = redact(row["text"])
         phs = [f.placeholder for f in findings]
@@ -44,22 +51,33 @@ def run(url, model, rows, timeout, num_predict, system=None, num_ctx=1024):
             continue
         t0 = time.perf_counter()
         try:
-            out = call(url, model, clean, timeout, num_predict, system, num_ctx)
+            raw = call_raw(url, model, clean, timeout, num_predict, system, num_ctx)
         except httpx.HTTPError as e:
             errors += 1
             print(f"  [{i}] error: {type(e).__name__}", flush=True)
             continue
         lat.append(time.perf_counter() - t0)
+        out = raw.get("response", "")
+        ntok = raw.get("eval_count")
+        is_degenerate = (ntok < 5) if isinstance(ntok, int) else len(out.strip()) < 15
         exact = [p in out for p in phs]
         near = [(not ex) and (p.lower() in out.lower()) for p, ex in zip(phs, exact)]
         total += len(phs)
         survived += sum(exact)
+        if is_degenerate:
+            degenerate += 1
+        else:
+            prompts_okans += 1
+            total_ok += len(phs)
+            survived_ok += sum(exact)
         altered += sum(near)
         prompts_n += 1
         prompts_ok += all(exact)
-        print(f"  [{i}] {sum(exact)}/{len(phs)} placeholders kept, {lat[-1]:.1f}s", flush=True)
+        note = f"  (DEGENERATE: {ntok} tokens)" if is_degenerate else ""
+        print(f"  [{i}] {sum(exact)}/{len(phs)} placeholders kept, {lat[-1]:.1f}s{note}", flush=True)
     return dict(lat=lat, errors=errors, skipped=skipped, total=total, survived=survived,
-                altered=altered, prompts_n=prompts_n, prompts_ok=prompts_ok)
+                altered=altered, prompts_n=prompts_n, prompts_ok=prompts_ok, degenerate=degenerate,
+                total_ok=total_ok, survived_ok=survived_ok, prompts_okans=prompts_okans)
 
 
 def render(model, n_req, res, num_predict, system_label="none"):
@@ -73,7 +91,9 @@ def render(model, n_req, res, num_predict, system_label="none"):
         f"errors: {res['errors']} | temperature 0, seed 42, max {num_predict} tokens | "
         f"system prompt: {system_label}", "",
         "| Metric | Value |", "|---|---|",
-        f"| Placeholders returned verbatim | {p(res['survived'], res['total'])} |",
+        f"| Degenerate answers (under 5 tokens) | {p(res['degenerate'], res['prompts_n'])} |",
+        f"| Placeholders returned verbatim, all answers | {p(res['survived'], res['total'])} |",
+        f"| Placeholders returned verbatim, excluding degenerate answers | {p(res['survived_ok'], res['total_ok'])} |",
         f"| Placeholders altered (case or format changed) | {p(res['altered'], res['total'])} |",
         f"| Prompts where every placeholder survived | {p(res['prompts_ok'], res['prompts_n'])} |",
         f"| Latency median / p95 | {med} / {p95} |", ""])

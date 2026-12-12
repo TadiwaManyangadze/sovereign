@@ -4,7 +4,9 @@ Machine: Windows-10-10.0.26300-SP0 | prompts requested: 20, answered: 20, errors
 
 | Metric | Value |
 |---|---|
-| Placeholders returned verbatim | 15/51 (29%) |
-| Placeholders altered (case or format changed) | 0/51 (0%) |
-| Prompts where every placeholder survived | 2/20 (10%) |
-| Latency median / p95 | 6.1s / 9.1s |
+| Degenerate answers (under 5 tokens) | 2/20 (10%) |
+| Placeholders returned verbatim, all answers | 17/51 (33%) |
+| Placeholders returned verbatim, excluding degenerate answers | 17/47 (36%) |
+| Placeholders altered (case or format changed) | 1/51 (2%) |
+| Prompts where every placeholder survived | 5/20 (25%) |
+| Latency median / p95 | 3.7s / 9.1s |

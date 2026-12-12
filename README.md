@@ -117,6 +117,30 @@ Verify the audit log: `python -m gateway.audit`
 - [ ] File upload redaction (PDF, DOCX, CSV)
 - [ ] API keys and per-department policy
 
+
+
+
+## Local model behaviour (qwen2.5:0.5b, CPU laptop)
+
+Placeholders only help if the model hands them back, so real values can be restored.
+Measured on 20 synthetic prompts (51 placeholders), temperature 0, seed 42:
+
+| | No instruction | With "copy placeholders exactly" instruction |
+|---|---|---|
+| Placeholders returned | 17/51 (33%) | 0/38 (0%) |
+| Degenerate answers (<5 tokens) | 2/20 | 6/16 |
+| Failed requests | 0 | 4/20 |
+
+The instruction made this model worse, so it is **off by default** (`USE_SYSTEM_PROMPT=1`
+to try it). A 5-prompt preview pointed the other way, which is why the full sample was run.
+
+The gateway cannot rely on the model echoing placeholders, so the response lists the
+redacted details the model did not use (`unused_placeholders`) and the UI shows them.
+
+Caveats: single prompts are not reproducible between runs even at temperature 0; the
+20 prompts come from about 10 templates, so the effective sample is smaller; some
+templates are statements rather than requests, so a refusal is not a placeholder failure.
+
 ## License
 
 MIT

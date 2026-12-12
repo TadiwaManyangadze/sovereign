@@ -18,6 +18,8 @@ BACKEND = os.getenv("BACKEND", "ollama")  # "ollama" | "echo" (no model needed)
 # Limits that keep a small model from exhausting RAM or running on forever.
 NUM_CTX = int(os.getenv("NUM_CTX", "1024"))
 NUM_PREDICT = int(os.getenv("NUM_PREDICT", "256"))
+# Off by default: measured to make qwen2.5:0.5b worse (see README, evals/results).
+USE_SYSTEM_PROMPT = os.getenv("USE_SYSTEM_PROMPT", "0") == "1"
 STATIC = Path(__file__).parent / "static"
 _key = os.getenv("AUDIT_KEY")
 audit = AuditLog(os.getenv("AUDIT_LOG", "audit/audit.jsonl"), _key.encode() if _key else None)
@@ -41,6 +43,7 @@ class ChatResponse(BaseModel):
     sent_to_model: str          # exactly what the model saw (redacted)
     redactions: dict[str, int]  # counts per type
     entities: list[Entity]      # spans only, never the raw values
+    unused_placeholders: list[str]  # redacted details the model did not mention, e.g. "[PERSON_1]"
     latency_ms: int
     backend: str
 
@@ -59,11 +62,11 @@ async def generate(prompt: str) -> str:
         return f"[echo backend] You asked: {prompt}"
     try:
         async with httpx.AsyncClient(timeout=120) as client:
-            r = await client.post(
-                f"{OLLAMA_URL}/api/generate",
-                json={"model": MODEL, "prompt": prompt, "system": SYSTEM_PROMPT, "stream": False,
-                      "options": {"num_ctx": NUM_CTX, "num_predict": NUM_PREDICT}},
-            )
+            body = {"model": MODEL, "prompt": prompt, "stream": False,
+                    "options": {"num_ctx": NUM_CTX, "num_predict": NUM_PREDICT}}
+            if USE_SYSTEM_PROMPT:
+                body["system"] = SYSTEM_PROMPT
+            r = await client.post(f"{OLLAMA_URL}/api/generate", json=body)
             r.raise_for_status()
             return r.json().get("response", "")
     except httpx.ConnectError:
@@ -119,7 +122,8 @@ async def chat(req: ChatRequest):
         audit.append("chat", status=f"error_{e.status_code}", **meta)
         raise
     latency = int((time.perf_counter() - t0) * 1000)
-    audit.append("chat", status="ok", latency_ms=latency, **meta)  # fail closed: no log, no answer
+    unused = [f.placeholder for f in findings if f.placeholder not in raw]
+    audit.append("chat", status="ok", latency_ms=latency, unused=len(unused), **meta)  # fail closed
 
     return ChatResponse(
         answer=rehydrate(raw, findings),
@@ -127,6 +131,7 @@ async def chat(req: ChatRequest):
         redactions=counts,
         entities=[Entity(kind=f.kind, start=f.start, end=f.end,
                          placeholder=f.placeholder) for f in findings],
+        unused_placeholders=unused,
         latency_ms=latency,
         backend=BACKEND,
     )

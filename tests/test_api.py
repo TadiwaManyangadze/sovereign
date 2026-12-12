@@ -1,3 +1,4 @@
+import json
 import httpx
 from fastapi.testclient import TestClient
 
@@ -70,6 +71,7 @@ def test_missing_model_gives_pull_hint(monkeypatch):
     r = client.post("/v1/chat", json={"prompt": "hi"})
     assert r.status_code == 503 and "ollama pull" in r.json()["detail"]
 
+
 def test_ollama_500_surfaces_its_error_message(monkeypatch):
     class FakeClient:
         def __init__(self, *a, **k): pass
@@ -84,7 +86,8 @@ def test_ollama_500_surfaces_its_error_message(monkeypatch):
     assert r.status_code == 502
     assert "more system memory" in r.json()["detail"]
 
-def test_gateway_sends_system_prompt_and_memory_limits(monkeypatch):
+
+def _capture_request(monkeypatch):
     seen = {}
 
     class FakeClient:
@@ -97,7 +100,33 @@ def test_gateway_sends_system_prompt_and_memory_limits(monkeypatch):
             return httpx.Response(200, json={"response": "ok"}, request=req)
 
     monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+    return seen
+
+
+def test_gateway_sends_memory_limits_and_no_system_prompt_by_default(monkeypatch):
+    seen = _capture_request(monkeypatch)
     client.post("/v1/chat", json={"prompt": "hello"})
-    assert "square brackets" in seen["system"]
+    assert "system" not in seen
     assert seen["options"]["num_ctx"] == main.NUM_CTX
     assert seen["options"]["num_predict"] == main.NUM_PREDICT
+
+
+def test_system_prompt_is_opt_in(monkeypatch):
+    seen = _capture_request(monkeypatch)
+    monkeypatch.setattr(main, "USE_SYSTEM_PROMPT", True)
+    client.post("/v1/chat", json={"prompt": "hello"})
+    assert "square brackets" in seen["system"]
+
+
+def test_unused_placeholders_are_reported(monkeypatch):
+    fake_ollama(monkeypatch, "Dear citizen, we will call [ZW_PHONE_1] soon.", {})
+    r = client.post("/v1/chat", json={"prompt": "Tendai Moyo, phone 0771234567"})
+    assert r.json()["unused_placeholders"] == ["[PERSON_1]"]
+    last = json.loads(main.audit.path.read_text().splitlines()[-1])
+    assert last["unused"] == 1
+
+
+def test_nothing_unused_when_the_model_uses_every_placeholder(monkeypatch):
+    fake_ollama(monkeypatch, "Call [ZW_PHONE_1] about [PERSON_1].", {})
+    r = client.post("/v1/chat", json={"prompt": "Tendai Moyo, phone 0771234567"})
+    assert r.json()["unused_placeholders"] == []
