@@ -83,3 +83,21 @@ def test_ollama_500_surfaces_its_error_message(monkeypatch):
     r = client.post("/v1/chat", json={"prompt": "hi"})
     assert r.status_code == 502
     assert "more system memory" in r.json()["detail"]
+
+def test_gateway_sends_system_prompt_and_memory_limits(monkeypatch):
+    seen = {}
+
+    class FakeClient:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): pass
+        async def post(self, url, json):
+            seen.update(json)
+            req = httpx.Request("POST", url)
+            return httpx.Response(200, json={"response": "ok"}, request=req)
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+    client.post("/v1/chat", json={"prompt": "hello"})
+    assert "square brackets" in seen["system"]
+    assert seen["options"]["num_ctx"] == main.NUM_CTX
+    assert seen["options"]["num_predict"] == main.NUM_PREDICT
