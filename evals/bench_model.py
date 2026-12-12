@@ -90,4 +90,18 @@ if __name__ == "__main__":
     ap.add_argument("--num-ctx", type=int, default=1024)
     ap.add_argument("--system", choices=["none", "default"], default="none",
                     help="'default' sends gateway.prompts.SYSTEM_PROMPT (the placeholder-keeping instruction)")
-    a =
+    a = ap.parse_args()
+
+    rows = [r for r in load(a.data) if r["group"] == "pii"][:a.n]
+    print(f"Warming up {a.model} (first call loads it into memory)...", flush=True)
+    try:
+        call(a.url, a.model, "Say hello.", a.timeout, 8, None, a.num_ctx)
+    except httpx.HTTPError as e:
+        sys.exit(f"Cannot reach the model at {a.url} ({type(e).__name__}). Is Ollama running and the model pulled?")
+    system = SYSTEM_PROMPT if a.system == "default" else None
+    res = run(a.url, a.model, rows, a.timeout, a.num_predict, system, a.num_ctx)
+    md = render(a.model, len(rows), res, a.num_predict, a.system)
+    print("\n" + md)
+    out = Path(f"evals/results/model_bench_{a.system}.md")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(md, encoding="utf-8")
