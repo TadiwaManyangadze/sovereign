@@ -141,6 +141,7 @@ if __name__ == "__main__":
     md = render(a.model, len(rows), res, a.num_predict, a.system, a.mask)
     print("\n" + md)
     prefix = "surrogate_" if a.mask == "surrogate" else ""
-    out = Path(f"evals/results/model_bench_{prefix}{a.system}.md")
+    slug = "" if a.model == "qwen2.5:0.5b" else a.model.replace(":", "-").replace("/", "-") + "_"
+    out = Path(f"evals/results/model_bench_{slug}{prefix}{a.system}.md")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(md, encoding="utf-8")

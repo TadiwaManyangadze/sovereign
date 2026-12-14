@@ -141,6 +141,24 @@ Caveats: single prompts are not reproducible between runs even at temperature 0;
 20 prompts come from about 10 templates, so the effective sample is smaller; some
 templates are statements rather than requests, so a refusal is not a placeholder failure.
 
+### Masking comparison (qwen2.5:0.5b, 20 prompts, 51 details)
+
+| Masking | Details returned | Degenerate answers |
+|---|---|---|
+| Placeholder tokens `[PERSON_1]` (default) | 17/51 (33%) | 2/20 |
+| Placeholders + "copy exactly" instruction | 0/38 (0%) | 6/16, 4 failed requests |
+| Realistic stand-ins (`MASKING=surrogate`) | 12/51 (24%) | 4/20 |
+
+No approach beat plain placeholders. The stand-in versus placeholder gap is not
+significant (p = 0.38), so the limit appears to be the model's capacity, not the token
+format. A larger model is the next thing to test.
+
+This measures how often the model repeats a detail, not whether the answer is good: a
+reply to a leave request can reasonably omit an ID. The gateway therefore reports
+unused details as a warning. In surrogate mode the model never sees the real value, and
+the gateway restores it in the answer (example: a stand-in phone number in the model's
+reply is swapped back to the real one).
+
 ## License
 
 MIT
