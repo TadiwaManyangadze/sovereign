@@ -130,3 +130,47 @@ def test_nothing_unused_when_the_model_uses_every_placeholder(monkeypatch):
     fake_ollama(monkeypatch, "Call [ZW_PHONE_1] about [PERSON_1].", {})
     r = client.post("/v1/chat", json={"prompt": "Tendai Moyo, phone 0771234567"})
     assert r.json()["unused_placeholders"] == []
+
+
+def _echoing_ollama(monkeypatch):
+    seen = {}
+
+    class FakeClient:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): pass
+        async def post(self, url, json):
+            seen["prompt"] = json["prompt"]
+            req = httpx.Request("POST", url)
+            return httpx.Response(200, json={"response": "Reply: " + json["prompt"]}, request=req)
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeClient)
+    return seen
+
+
+def test_surrogate_mode_hides_originals_and_restores_them(monkeypatch):
+    monkeypatch.setattr(main, "MASKING", "surrogate")
+    seen = _echoing_ollama(monkeypatch)
+    r = client.post("/v1/chat", json={"prompt": "Write to Tendai Moyo, phone 0771234567"})
+    for secret in ["Tendai", "Moyo", "0771234567"]:
+        assert secret not in seen["prompt"]
+        assert secret not in r.json()["sent_to_model"]
+    assert r.json()["answer"] == "Reply: Write to Tendai Moyo, phone 0771234567"
+    assert r.json()["unused_placeholders"] == []
+
+
+def test_surrogate_mode_reports_details_the_model_dropped(monkeypatch):
+    monkeypatch.setattr(main, "MASKING", "surrogate")
+    fake_ollama(monkeypatch, "Thank you for your request.", {})
+    r = client.post("/v1/chat", json={"prompt": "Write to Tendai Moyo, phone 0771234567"})
+    assert r.json()["unused_placeholders"] == ["[PERSON_1]", "[ZW_PHONE_1]"]
+
+
+def test_audit_log_records_the_masking_mode_and_no_stand_ins(monkeypatch):
+    monkeypatch.setattr(main, "MASKING", "surrogate")
+    seen = _echoing_ollama(monkeypatch)
+    client.post("/v1/chat", json={"prompt": "Write to Tendai Moyo, phone 0771234567"})
+    text = main.audit.path.read_text()
+    assert '"masking":"surrogate"' in text
+    for secret in ["Tendai", "Moyo", "0771234567", seen["prompt"]]:
+        assert secret not in text
