@@ -10,6 +10,7 @@ from pydantic import BaseModel
 
 from gateway.audit import AuditLog, verify as verify_audit
 from gateway.prompts import SYSTEM_PROMPT
+from gateway.normalize import normalize
 from gateway.redactor import redact, rehydrate
 from gateway.surrogates import apply_surrogates, restorable, restore
 
@@ -22,6 +23,8 @@ NUM_PREDICT = int(os.getenv("NUM_PREDICT", "256"))
 # How personal data is hidden from the model: "placeholder" ([PERSON_1]) or "surrogate"
 # (a realistic stand-in, swapped back afterwards). Compare them with evals/bench_model.py.
 MASKING = os.getenv("MASKING", "placeholder")
+# Undo tricks for hiding personal data (spaced digits, look-alike letters...) before detection.
+NORMALIZE = os.getenv("NORMALIZE", "1") == "1"
 # Off by default: measured to make qwen2.5:0.5b worse (see README, evals/results).
 USE_SYSTEM_PROMPT = os.getenv("USE_SYSTEM_PROMPT", "0") == "1"
 STATIC = Path(__file__).parent / "static"
@@ -33,7 +36,7 @@ app = FastAPI(title="Sovereign", version="0.4.0")
 
 class Entity(BaseModel):
     kind: str
-    start: int  # code-point offsets into the original prompt
+    start: int  # code-point offsets into normalized_prompt
     end: int
     placeholder: str
 
@@ -44,6 +47,7 @@ class ChatRequest(BaseModel):
 
 class ChatResponse(BaseModel):
     answer: str                 # model output with real values restored
+    normalized_prompt: str      # the prompt after de-obfuscation; entity offsets refer to this
     sent_to_model: str          # exactly what the model saw (redacted)
     redactions: dict[str, int]  # counts per type
     entities: list[Entity]      # spans only, never the raw values
@@ -112,10 +116,11 @@ async def health():
 
 @app.post("/v1/chat", response_model=ChatResponse)
 async def chat(req: ChatRequest):
-    clean, findings = redact(req.prompt)
+    text = normalize(req.prompt) if NORMALIZE else req.prompt
+    clean, findings = redact(text)
     maps = []
     if MASKING == "surrogate":
-        clean, maps = apply_surrogates(req.prompt, findings)
+        clean, maps = apply_surrogates(text, findings)
     counts: dict[str, int] = {}
     for f in findings:
         counts[f.kind] = counts.get(f.kind, 0) + 1
@@ -139,6 +144,7 @@ async def chat(req: ChatRequest):
 
     return ChatResponse(
         answer=answer,
+        normalized_prompt=text,
         sent_to_model=clean,
         redactions=counts,
         entities=[Entity(kind=f.kind, start=f.start, end=f.end,

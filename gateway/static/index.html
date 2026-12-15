@@ -180,7 +180,7 @@ async function send() {
     });
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
-    setBody($("orig"), renderOriginal(prompt, d.entities));
+    setBody($("orig"), renderOriginal(d.normalized_prompt || prompt, d.entities));
     setBody($("sent"), renderPlaceholders(d.sent_to_model));
     setBody($("answer"), [text(d.answer)]);
     const chips = $("chips"); chips.replaceChildren();

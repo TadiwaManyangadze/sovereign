@@ -174,3 +174,18 @@ def test_audit_log_records_the_masking_mode_and_no_stand_ins(monkeypatch):
     assert '"masking":"surrogate"' in text
     for secret in ["Tendai", "Moyo", "0771234567", seen["prompt"]]:
         assert secret not in text
+
+
+def test_obfuscated_phone_is_redacted_by_the_gateway(monkeypatch):
+    seen = {}
+    fake_ollama(monkeypatch, "ok", seen)
+    r = client.post("/v1/chat", json={"prompt": "Call 0 7 7 1 2 3 4 5 6 7 today"})
+    assert "[ZW_PHONE_1]" in seen["prompt"] and "1 2 3 4" not in seen["prompt"]
+    assert r.json()["normalized_prompt"] == "Call 0771234567 today"
+
+
+def test_normalisation_can_be_switched_off(monkeypatch):
+    monkeypatch.setattr(main, "NORMALIZE", False)
+    fake_ollama(monkeypatch, "ok", {})
+    r = client.post("/v1/chat", json={"prompt": "Call 0 7 7 1 2 3 4 5 6 7 today"})
+    assert r.json()["redactions"] == {}

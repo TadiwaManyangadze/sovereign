@@ -11,10 +11,10 @@ from gateway.names import find_names
 # Order matters: earlier entries win when spans overlap.
 PATTERNS = [
     # e.g. 63-123456 A 42  /  63-1234567-K-42
-    ("ZW_NATIONAL_ID", re.compile(r"\b\d{2}[-\s]?\d{6,7}[-\s]?[A-Za-z][-\s]?\d{2}\b")),
+     ("ZW_NATIONAL_ID", re.compile(r"\b\d{2}[-\s.]?\d{6,7}[-\s.]?[A-Za-z][-\s.]?\d{2}\b")),
     ("EMAIL", re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+\b")),
     # +263 77 123 4567 / 0771234567 / 0782 345 678 (any grouping of the 7 digits)
-    ("ZW_PHONE", re.compile(r"(?<!\d)(?:\+263|00263|0)[\s-]?7[1-9](?:[\s-]?\d){7}(?!\d)")),
+    ("ZW_PHONE", re.compile(r"(?<!\d)(?:\+263|00263|0)[\s.-]?7[1-9](?:[\s.-]?\d){7}(?!\d)")),
     # House No. 4521, Budiriro 5  /  Stand 102, Borrowdale
     ("ADDRESS", re.compile(
         r"\b(?:House\s+No\.?|House|Stand|Plot|Lot)\s*\d+[A-Za-z]?,\s*[A-Z][a-z]+(?:\s[A-Z][a-z]+)?(?:\s\d{1,2})?")),
