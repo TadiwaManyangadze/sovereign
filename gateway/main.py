@@ -36,7 +36,7 @@ app = FastAPI(title="Sovereign", version="0.4.0")
 
 class Entity(BaseModel):
     kind: str
-    start: int  # code-point offsets into normalized_prompt
+    start: int  # code-point offsets into the original prompt
     end: int
     placeholder: str
 
@@ -54,6 +54,17 @@ class ChatResponse(BaseModel):
     unused_placeholders: list[str]  # redacted details the model did not mention, e.g. "[PERSON_1]"
     latency_ms: int
     backend: str
+
+
+class PreviewResponse(BaseModel):
+    normalized_prompt: str
+    sent_to_model: str
+    redactions: dict[str, int]
+    entities: list[Entity]
+
+
+def _entities(findings) -> list[Entity]:
+    return [Entity(kind=f.kind, start=f.start, end=f.end, placeholder=f.placeholder) for f in findings]
 
 
 def _ollama_error(resp: httpx.Response) -> str:
@@ -91,6 +102,18 @@ async def generate(prompt: str) -> str:
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
+
+
+@app.post("/v1/preview", response_model=PreviewResponse)
+async def preview(req: ChatRequest):
+    """Show what would be hidden. Never calls the model and never writes to the audit log."""
+    text = normalize(req.prompt) if NORMALIZE else req.prompt
+    clean, findings = redact(text)
+    counts: dict[str, int] = {}
+    for f in findings:
+        counts[f.kind] = counts.get(f.kind, 0) + 1
+    return PreviewResponse(normalized_prompt=text, sent_to_model=clean, redactions=counts,
+                           entities=_entities(findings))
 
 
 @app.get("/audit/verify")
@@ -147,8 +170,7 @@ async def chat(req: ChatRequest):
         normalized_prompt=text,
         sent_to_model=clean,
         redactions=counts,
-        entities=[Entity(kind=f.kind, start=f.start, end=f.end,
-                         placeholder=f.placeholder) for f in findings],
+        entities=_entities(findings),
         unused_placeholders=unused,
         latency_ms=latency,
         backend=BACKEND,
