@@ -189,3 +189,19 @@ def test_normalisation_can_be_switched_off(monkeypatch):
     fake_ollama(monkeypatch, "ok", {})
     r = client.post("/v1/chat", json={"prompt": "Call 0 7 7 1 2 3 4 5 6 7 today"})
     assert r.json()["redactions"] == {}
+
+def test_preview_hides_details_without_calling_the_model_or_logging(monkeypatch):
+    monkeypatch.setattr(main, "OLLAMA_URL", "http://127.0.0.1:1")   # nothing is listening
+    r = client.post("/v1/preview", json={"prompt": "Call 0771234567 today"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["sent_to_model"] == "Call [ZW_PHONE_1] today"
+    assert body["redactions"] == {"ZW_PHONE": 1}
+    assert not main.audit.path.exists()
+
+
+def test_preview_offsets_point_into_the_normalised_prompt():
+    r = client.post("/v1/preview", json={"prompt": "Ring 0 7 7 1 2 3 4 5 6 7 now"})
+    body = r.json()
+    e = body["entities"][0]
+    assert body["normalized_prompt"][e["start"]:e["end"]] == "0771234567"
