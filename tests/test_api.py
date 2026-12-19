@@ -190,6 +190,7 @@ def test_normalisation_can_be_switched_off(monkeypatch):
     r = client.post("/v1/chat", json={"prompt": "Call 0 7 7 1 2 3 4 5 6 7 today"})
     assert r.json()["redactions"] == {}
 
+
 def test_preview_hides_details_without_calling_the_model_or_logging(monkeypatch):
     monkeypatch.setattr(main, "OLLAMA_URL", "http://127.0.0.1:1")   # nothing is listening
     r = client.post("/v1/preview", json={"prompt": "Call 0771234567 today"})
