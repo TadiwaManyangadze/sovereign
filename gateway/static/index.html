@@ -42,6 +42,7 @@
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--text); }
   button { font: inherit; cursor: pointer; }
   :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
@@ -60,6 +61,19 @@
   .status[data-state="ok"] i { background: #2e9e63; }
   .status[data-state="warn"] i { background: #d9a400; }
   .status[data-state="bad"] i { background: var(--danger); }
+
+  .who { color: var(--muted); }
+  .signin { max-width: 420px; margin: 40px auto 0; padding: 24px 28px 20px; background: var(--panel);
+        border: 2px solid var(--brand); border-radius: 6px; }
+  .signin h2 { margin: 0 0 16px; font: 600 22px/1.2 var(--display); color: var(--brand); }
+  .signin label { display: block; margin: 14px 0 6px; font-weight: 600; }
+  .signin input { width: 100%; padding: 10px 12px; font: 16px/1.3 var(--text); color: var(--ink); background: var(--bg);
+        border: 1px solid var(--line); border-radius: 4px; }
+  .signin .primary { width: 100%; margin-top: 20px; }
+  #loginError { margin: 14px 0 0; padding: 10px 12px; border-left: 5px solid var(--danger); background: var(--bg);
+        color: var(--danger); font-weight: 600; }
+  #loginInfo { margin: 14px 0 0; color: var(--muted); }
+  .signin .note { margin-top: 16px; }
 
   main { max-width: 1120px; margin: 0 auto; padding: 0 24px 56px; }
 
@@ -136,14 +150,31 @@
     <h1>Sovereign</h1>
     <p>Personal details stay in this building.</p>
   </div>
-  <div class="tools">
-    <button id="ledger" class="linkbtn" type="button">Check ledger</button>
+  <div class="tools" id="tools" hidden>
+    <span id="who" class="who"></span>
+    <button id="signout" class="linkbtn" type="button">Sign out</button>
+    <button id="ledger" class="linkbtn" type="button" hidden>Check ledger</button>
     <span id="ledgerres"></span>
     <span id="status" class="status" data-state="checking"><i></i><span id="statustext">Checking the model</span></span>
   </div>
 </header>
 
 <main>
+  <section id="loginView" class="signin" hidden>
+    <h2>Sign in</h2>
+    <form id="loginForm">
+      <label for="user">Username</label>
+      <input id="user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+      <label for="pass">Password</label>
+      <input id="pass" name="password" type="password" autocomplete="current-password" required>
+      <button id="signin" class="primary" type="submit">Sign in</button>
+      <p id="loginInfo" hidden></p>
+      <p id="loginError" role="alert" hidden></p>
+    </form>
+    <p class="note">Accounts are created by your administrator.</p>
+  </section>
+
+  <div id="appView" hidden>
   <section class="frame" aria-label="Your message and what the model receives">
     <div class="pane">
       <label for="prompt" class="paneTitle">What you write</label>
@@ -174,6 +205,7 @@
   </section>
 
   <section class="try" id="try"><span>Try an example:</span></section>
+  </div>
 </main>
 
 <script>
@@ -192,6 +224,35 @@ const label = (kind, n = 1) => (LABELS[kind] || [kind.toLowerCase(), kind.toLowe
 const text = (t) => document.createTextNode(t);
 let modelName = "";
 let previewSeq = 0;
+const HEADERS = {"Content-Type": "application/json", "X-Requested-With": "sovereign"};
+const SIGNED_OUT = "signed out";
+
+/* ---- every request goes through here: a 401 means the session ended ---- */
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method: "POST", headers: HEADERS, body: JSON.stringify(body)});
+  if (r.status === 401) { showLogin("Your session ended. Please sign in again."); throw new Error(SIGNED_OUT); }
+  return r;
+}
+function wipe() {                     /* leave nothing on screen for the next person */
+  $("prompt").value = ""; paintBackdrop("", [], true); fitEditor();
+  $("masked").className = "empty"; $("masked").textContent = "Nothing yet.";
+  $("summary").textContent = ""; $("answerSection").hidden = true; $("answer").replaceChildren();
+  $("ledgerres").textContent = ""; showError("");
+}
+function showLogin(info) {
+  wipe();
+  $("appView").hidden = true; $("tools").hidden = true; $("loginView").hidden = false;
+  $("loginError").hidden = true;
+  $("loginInfo").hidden = !info; $("loginInfo").textContent = info || "";
+  $("user").focus();
+}
+function startApp(u) {
+  $("loginView").hidden = true; $("appView").hidden = false; $("tools").hidden = false;
+  $("who").textContent = `${u.username} (${u.role === "dpo" ? "data protection officer" : "staff"})`;
+  $("ledger").hidden = u.role !== "dpo";
+  $("prompt").value = EXAMPLES[0][1];
+  fitEditor(); preview(); health();
+}
 
 /* ---- the editor: a yellow marker behind every detected detail ---- */
 function fitEditor() {
@@ -246,8 +307,7 @@ async function preview() {
     return;
   }
   try {
-    const r = await fetch("/v1/preview", {method: "POST", headers: {"Content-Type": "application/json"},
-                                          body: JSON.stringify({prompt: value})});
+    const r = await api("/v1/preview", {prompt: value});
     const d = await r.json();
     if (seq !== previewSeq) return;                      // a newer keystroke already won
     const aligned = d.normalized_prompt === value;
@@ -284,8 +344,7 @@ async function send() {
   showError("");
   $("send").disabled = true; $("send").textContent = "Asking the model";
   try {
-    const r = await fetch("/v1/chat", {method: "POST", headers: {"Content-Type": "application/json"},
-                                       body: JSON.stringify({prompt: value})});
+    const r = await api("/v1/chat", {prompt: value});
     const d = await r.json();
     if (!r.ok) throw new Error(d.detail || `The gateway answered with an error (${r.status}).`);
     const chars = Array.from(d.normalized_prompt);
@@ -304,7 +363,7 @@ async function send() {
     $("meta").textContent = `Answered in ${(d.latency_ms / 1000).toFixed(1)} seconds (${who}).`;
     $("answerSection").scrollIntoView({block: "nearest"});
   } catch (e) {
-    showError(e.message);
+    if (e.message !== SIGNED_OUT) showError(e.message);
   } finally {
     $("send").disabled = false; $("send").textContent = "Ask the model";
     health();
@@ -315,7 +374,7 @@ async function send() {
 async function health() {
   const el = $("status"), t = $("statustext");
   try {
-    const h = await (await fetch("/health")).json();
+    const h = await (await api("/health")).json();
     modelName = h.model;
     const states = {
       ok: ["ok", h.backend === "echo" ? "Demo mode (no model)" : `Model ready: ${h.model}`],
@@ -324,16 +383,18 @@ async function health() {
     };
     const [state, msg] = states[h.status] || ["bad", h.status];
     el.dataset.state = state; t.textContent = msg;
-  } catch { el.dataset.state = "bad"; t.textContent = "Gateway not reachable"; }
+  } catch (e) { if (e.message === SIGNED_OUT) return; el.dataset.state = "bad"; t.textContent = "Gateway not reachable"; }
 }
 async function checkLedger() {
   const el = $("ledgerres");
   try {
-    const r = await (await fetch("/audit/verify")).json();
+    const resp = await api("/audit/verify");
+    if (resp.status === 403) { el.className = "bad"; el.textContent = "Only the data protection officer can check the ledger."; return; }
+    const r = await resp.json();
     el.className = r.ok ? "" : "bad";
-    el.textContent = r.ok ? `Intact: ${r.entries} ${r.entries === 1 ? "request" : "requests"} recorded.`
+    el.textContent = r.ok ? `Intact: ${r.entries} ${r.entries === 1 ? "entry" : "entries"} recorded.`
                           : `Altered: ${r.problem}`;
-  } catch { el.className = "bad"; el.textContent = "Could not check."; }
+  } catch (e) { if (e.message === SIGNED_OUT) return; el.className = "bad"; el.textContent = "Could not check."; }
 }
 
 /* ---- wiring ---- */
@@ -349,8 +410,31 @@ $("send").onclick = send;
 $("clear").onclick = () => { $("prompt").value = ""; onType(); preview(); showError(""); $("answerSection").hidden = true; $("prompt").focus(); };
 $("ledger").onclick = checkLedger;
 window.addEventListener("resize", fitEditor);
-$("prompt").value = EXAMPLES[0][1];
-fitEditor(); preview(); health();
+$("loginForm").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const btn = $("signin"); $("loginError").hidden = true; $("loginInfo").hidden = true;
+  btn.disabled = true; btn.textContent = "Signing in";
+  try {
+    const r = await fetch("/auth/login", {method: "POST", headers: HEADERS,
+                          body: JSON.stringify({username: $("user").value, password: $("pass").value})});
+    const d = await r.json();
+    if (!r.ok) throw new Error(typeof d.detail === "string" ? d.detail : "Could not sign in.");
+    $("pass").value = ""; startApp(d);
+  } catch (e) {
+    const el = $("loginError"); el.textContent = e.message; el.hidden = false;
+    $("pass").value = ""; $("pass").focus();
+  } finally { btn.disabled = false; btn.textContent = "Sign in"; }
+});
+$("signout").onclick = async () => {
+  try { await fetch("/auth/logout", {method: "POST", headers: HEADERS}); } catch {}
+  showLogin("You have signed out.");
+};
+(async () => {
+  try {
+    const r = await fetch("/auth/me");
+    if (r.ok) startApp(await r.json()); else showLogin("");
+  } catch { showLogin(""); }
+})();
 </script>
 </body>
 </html>

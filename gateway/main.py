@@ -1,16 +1,17 @@
-"""Sovereign: redact PII, forward to a LOCAL model, restore values."""
+"""Sovereign: redact PII, forward to a LOCAL model, restore values. Sign-in required."""
 import os
 import time
 from pathlib import Path
 
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from gateway.audit import AuditLog, verify as verify_audit
-from gateway.prompts import SYSTEM_PROMPT
+from gateway.auth import SESSION_ABSOLUTE, User, UserStore
 from gateway.normalize import normalize
+from gateway.prompts import SYSTEM_PROMPT
 from gateway.redactor import redact, rehydrate
 from gateway.surrogates import apply_surrogates, restorable, restore
 
@@ -27,22 +28,61 @@ MASKING = os.getenv("MASKING", "placeholder")
 NORMALIZE = os.getenv("NORMALIZE", "1") == "1"
 # Off by default: measured to make qwen2.5:0.5b worse (see README, evals/results).
 USE_SYSTEM_PROMPT = os.getenv("USE_SYSTEM_PROMPT", "0") == "1"
+# Set COOKIE_SECURE=1 when the site is served over HTTPS (it must be, outside a test machine).
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "0") == "1"
+COOKIE_NAME = "sovereign_session"
+LOGIN_FAILED = "Wrong username or password, or the account is temporarily locked."
 STATIC = Path(__file__).parent / "static"
 _key = os.getenv("AUDIT_KEY")
 audit = AuditLog(os.getenv("AUDIT_LOG", "audit/audit.jsonl"), _key.encode() if _key else None)
+store = UserStore(os.getenv("AUTH_DB", "auth/users.db"))
 
-app = FastAPI(title="Sovereign", version="0.4.0")
+app = FastAPI(title="Sovereign", version="0.5.0")
 
 
+# ---------------------------------------------------------------- access control
+def require_csrf(request: Request) -> None:
+    """Browsers cannot add this header to a cross-site request without our consent."""
+    if request.headers.get("x-requested-with") != "sovereign":
+        raise HTTPException(403, "Missing request header.")
+
+
+def current_user(request: Request) -> User:
+    token = request.cookies.get(COOKIE_NAME)
+    user = store.get_session(token) if token else None
+    if user is None:
+        raise HTTPException(401, "Sign in required.")
+    return user
+
+
+def require_dpo(user: User = Depends(current_user)) -> User:
+    if user.role != "dpo":
+        raise HTTPException(403, "Only the data protection officer can do this.")
+    return user
+
+
+# ---------------------------------------------------------------- models
 class Entity(BaseModel):
     kind: str
-    start: int  # code-point offsets into the original prompt
+    start: int  # code-point offsets into normalized_prompt
     end: int
     placeholder: str
 
 
 class ChatRequest(BaseModel):
     prompt: str
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class PreviewResponse(BaseModel):
+    normalized_prompt: str
+    sent_to_model: str
+    redactions: dict[str, int]
+    entities: list[Entity]
 
 
 class ChatResponse(BaseModel):
@@ -54,13 +94,6 @@ class ChatResponse(BaseModel):
     unused_placeholders: list[str]  # redacted details the model did not mention, e.g. "[PERSON_1]"
     latency_ms: int
     backend: str
-
-
-class PreviewResponse(BaseModel):
-    normalized_prompt: str
-    sent_to_model: str
-    redactions: dict[str, int]
-    entities: list[Entity]
 
 
 def _entities(findings) -> list[Entity]:
@@ -99,13 +132,53 @@ async def generate(prompt: str) -> str:
             502, f"Ollama returned HTTP {e.response.status_code}: {_ollama_error(e.response)}")
 
 
+# ---------------------------------------------------------------- public routes
 @app.get("/")
 def index():
     return FileResponse(STATIC / "index.html")
 
 
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- sign in / out
+@app.post("/auth/login")
+def login(req: LoginRequest, response: Response, _: None = Depends(require_csrf)):
+    user, reason = store.authenticate(req.username, req.password)
+    if user is None:
+        # Log the name only if the account exists: a mistyped password in the username box
+        # must never reach the log. Never log the password.
+        audit.append("login_failed", user=store.known(req.username), reason=reason)
+        raise HTTPException(401, LOGIN_FAILED)
+    token = store.create_session(user.username)
+    response.set_cookie(COOKIE_NAME, token, httponly=True, samesite="strict", secure=COOKIE_SECURE,
+                        max_age=SESSION_ABSOLUTE, path="/")
+    audit.append("login", user=user.username)
+    return {"username": user.username, "role": user.role}
+
+
+@app.post("/auth/logout")
+def logout(request: Request, response: Response, _: None = Depends(require_csrf)):
+    token = request.cookies.get(COOKIE_NAME)
+    user = store.get_session(token) if token else None
+    if token:
+        store.delete_session(token)
+    response.delete_cookie(COOKIE_NAME, path="/")
+    if user:
+        audit.append("logout", user=user.username)
+    return {"ok": True}
+
+
+@app.get("/auth/me")
+def me(user: User = Depends(current_user)):
+    return {"username": user.username, "role": user.role}
+
+
+# ---------------------------------------------------------------- signed-in routes
 @app.post("/v1/preview", response_model=PreviewResponse)
-async def preview(req: ChatRequest):
+async def preview(req: ChatRequest, user: User = Depends(current_user), _: None = Depends(require_csrf)):
     """Show what would be hidden. Never calls the model and never writes to the audit log."""
     text = normalize(req.prompt) if NORMALIZE else req.prompt
     clean, findings = redact(text)
@@ -117,12 +190,12 @@ async def preview(req: ChatRequest):
 
 
 @app.get("/audit/verify")
-def audit_verify():
+def audit_verify(user: User = Depends(require_dpo)):
     return verify_audit(audit.path, audit.key)
 
 
 @app.get("/health")
-async def health():
+async def health(user: User = Depends(current_user)):
     if BACKEND == "echo":
         return {"status": "ok", "backend": "echo", "model": "echo"}
     try:
@@ -138,7 +211,7 @@ async def health():
 
 
 @app.post("/v1/chat", response_model=ChatResponse)
-async def chat(req: ChatRequest):
+async def chat(req: ChatRequest, user: User = Depends(current_user), _: None = Depends(require_csrf)):
     text = normalize(req.prompt) if NORMALIZE else req.prompt
     clean, findings = redact(text)
     maps = []
@@ -149,7 +222,7 @@ async def chat(req: ChatRequest):
         counts[f.kind] = counts.get(f.kind, 0) + 1
 
     t0 = time.perf_counter()
-    meta = dict(backend=BACKEND, model="echo" if BACKEND == "echo" else MODEL,
+    meta = dict(user=user.username, backend=BACKEND, model="echo" if BACKEND == "echo" else MODEL,
                 masking=MASKING, prompt_chars=len(req.prompt), redactions=counts)
     try:
         raw = await generate(clean)
