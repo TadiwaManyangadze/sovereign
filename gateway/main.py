@@ -39,6 +39,26 @@ store = UserStore(os.getenv("AUTH_DB", "auth/users.db"))
 
 app = FastAPI(title="Sovereign", version="0.5.0")
 
+# The page uses inline script and style, so those need 'unsafe-inline'. Everything else is locked
+# to this origin, and the page cannot be framed (clickjacking).
+CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+       "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+       "form-action 'self'")
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    h = response.headers
+    h.setdefault("Content-Security-Policy", CSP)
+    h.setdefault("X-Content-Type-Options", "nosniff")
+    h.setdefault("X-Frame-Options", "DENY")
+    h.setdefault("Referrer-Policy", "no-referrer")
+    h.setdefault("Cache-Control", "no-store")     # answers contain restored personal details
+    if COOKIE_SECURE:                              # only meaningful (and only safe) over HTTPS
+        h.setdefault("Strict-Transport-Security", "max-age=86400")
+    return response
+
 
 # ---------------------------------------------------------------- access control
 def require_csrf(request: Request) -> None:
